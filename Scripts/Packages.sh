@@ -138,3 +138,6 @@ UPDATE_VERSION() {
 if [ -f "$GITHUB_WORKSPACE/Scripts/PRIVATE.sh" ]; then
 	source "$GITHUB_WORKSPACE/Scripts/PRIVATE.sh"
 fi
+
+# SBE1V1K: 附加主题、MLO 插件与启动诊断
+bash "$GITHUB_WORKSPACE/Scripts/sbe1v1k-extra.sh"

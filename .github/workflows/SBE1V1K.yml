@@ -1,0 +1,152 @@
+# SPDX-License-Identifier: MIT
+# Spectrum SBE1V1K (IPQ9574 / qualcommbe ipq95xx) 每日自动编译
+#
+# 源码：VIKINGYFY/immortalwrt @ owrt
+#   owrt 分支即 OpenWrt 主线（KERNEL_PATCHVER:=6.18），默认包已包含
+#   wpad-openssl（支持 802.11be / MLO）、kmod-qcom-ppe（以太网 PPE 硬件加速）、
+#   qca-ppe-qos + luci-app-qca-ppe-qos（PPE QoS 与 LuCI 界面）、luci
+#
+# 附加：构建成功后自动把 Wenjw28/luci-app-mlo 的对应架构 apk 挂到同一个 Release
+#   该插件需要 hostapd 2.12+（wpad-openssl 满足）
+#   刷机后执行：apk add --allow-untrusted /tmp/luci-app-mlo-*.apk
+#   入口：LuCI → 网络 → MLO 多链路
+#
+# 产物：Release tag 形如 SBE1V1K-VIKINGYFY-owrt-WIFI-<日期>
+name: SBE1V1K
+
+on:
+  # 每日自动编译：UTC 18:30 = 北京时间次日 02:30（避开 GitHub 高峰期）
+  schedule:
+    - cron: '30 18 * * *'
+  # 手动触发
+  workflow_dispatch:
+    inputs:
+      PACKAGE:
+        description: '手动追加插件包，多个请用换行分隔'
+        required: false
+        type: string
+      TEST:
+        description: '仅输出配置文件，不编译固件'
+        default: false
+        required: false
+        type: boolean
+
+permissions: write-all
+
+# 避免每日定时与手动触发互相打断
+concurrency:
+  group: sbe1v1k-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ---------------------------------------------------------------
+  # 主构建：复用仓库内的公用编译核心
+  # ---------------------------------------------------------------
+  build:
+    name: SBE1V1K-6.18
+    uses: ./.github/workflows/WRT-CORE.yml
+    with:
+      # 编译配置（对应 Config/SBE1V1K-WIFI-YES.txt）
+      # 必须以 WIFI-YES / WIFI-NO 结尾：WRT-CORE 用 grep 'WIFI-(YES|NO)$' 解析出 WRT_WIFI，
+      # 名字不带后缀时会得到 none，产物命名与无线相关判断都会失真
+      WRT_CONFIG: SBE1V1K-WIFI-YES
+      # 菜单主题
+      WRT_THEME: vantage
+      # 主机名
+      WRT_NAME: SBE1V1K
+      # 默认 WIFI 名称 / 密码
+      WRT_SSID: OWRT
+      WRT_WORD: 12345678
+      # 默认 LAN 地址
+      WRT_IP: 192.168.10.1
+      # 默认密码提示（仅展示，修改无效）
+      WRT_PW: 无
+      # 源码：OpenWrt 主线（VIKINGYFY 维护的 owrt 分支）
+      WRT_REPO: https://github.com/VIKINGYFY/immortalwrt.git
+      WRT_BRANCH: owrt
+      WRT_SOURCE: VIKINGYFY/immortalwrt
+      # 手动追加插件
+      WRT_PACKAGE: ${{ inputs.PACKAGE }}
+      # 仅输出配置
+      WRT_TEST: ${{ inputs.TEST || false }}
+
+  # ---------------------------------------------------------------
+  # 附加：把 MLO 插件的 apk 合并到本次 Release
+  # ---------------------------------------------------------------
+  attach-mlo:
+    name: Attach luci-app-mlo
+    needs: build
+    if: ${{ inputs.TEST != true }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      MLO_REPO: Wenjw28/luci-app-mlo
+      MLO_ARCH: aarch64_cortex-a53
+    steps:
+      - name: Resolve release tag
+        id: rel
+        run: |
+          set -euo pipefail
+          # 只认 SBE1V1K-* 的 tag，避免误挂到别的 Release
+          TAG=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 20 \
+                  --json tagName \
+                  --jq '[.[] | select(.tagName | startswith("SBE1V1K-"))][0].tagName')
+          if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then
+            echo "::error::未找到 SBE1V1K-* 的 Release"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "release tag: $TAG"
+
+      - name: Download luci-app-mlo apk
+        id: dl
+        run: |
+          set -euo pipefail
+          URL=$(curl -fsSL "https://api.github.com/repos/$MLO_REPO/releases/tags/latest" \
+                  | jq -r --arg arch "$MLO_ARCH" \
+                      '.assets[] | select(.name | contains($arch)) | .browser_download_url' \
+                  | head -n1)
+          if [ -z "$URL" ] || [ "$URL" = "null" ]; then
+            echo "::warning::上游没有 $MLO_ARCH 架构的 apk，跳过附加"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          NAME=$(basename "$URL")
+          curl -fL --retry 3 --retry-delay 2 -o "$NAME" "$URL"
+          sha256sum "$NAME" | tee "$NAME.sha256"
+          {
+            echo "file=$NAME"
+            echo "url=$URL"
+            echo "skip=false"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload apk to release
+        if: steps.dl.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          gh release upload "${{ steps.rel.outputs.tag }}" \
+            "${{ steps.dl.outputs.file }}" \
+            "${{ steps.dl.outputs.file }}.sha256" \
+            --clobber
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### luci-app-mlo"
+            echo ""
+            if [ "${{ steps.dl.outputs.skip }}" = "true" ]; then
+              echo "上游无对应架构产物，本次未附加。"
+            else
+              echo "| 项 | 值 |"
+              echo "|---|---|"
+              echo "| Release | \`${{ steps.rel.outputs.tag }}\` |"
+              echo "| 包 | \`${{ steps.dl.outputs.file }}\` |"
+              echo ""
+              echo "刷机后安装："
+              echo '```sh'
+              echo 'apk add --allow-untrusted /tmp/luci-app-mlo-*.apk'
+              echo '```'
+              echo "入口：LuCI → 网络 → MLO 多链路"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,35 @@
+# 设备平台
+CONFIG_TARGET_qualcommbe=y
+CONFIG_TARGET_qualcommbe_ipq95xx=y
+
+# 设备列表：仅 Spectrum SBE1V1K（Askey RTQ7300T / IPQ9574）
+CONFIG_TARGET_DEVICE_qualcommbe_ipq95xx_DEVICE_askey_sbe1v1k=y
+
+# 单设备构建，关闭多配置合并，减小镜像与编译开销
+CONFIG_TARGET_MULTI_PROFILE=n
+
+# 无线：MLO 必须用 wpad-openssl，默认的 wpad-basic-mbedtls 不支持 802.11be
+CONFIG_PACKAGE_wpad-openssl=y
+CONFIG_PACKAGE_wpad-basic-mbedtls=n
+
+# 无线：ath12k 驱动 + 本机 BDF + QCN9274 固件
+CONFIG_PACKAGE_kmod-ath12k=y
+CONFIG_PACKAGE_ath12k-firmware-qcn9274=y
+CONFIG_PACKAGE_ipq-wifi-askey_sbe1v1k=y
+
+# 有线：以太网 PPE 硬件加速 + PPE QoS（LuCI 可配）
+CONFIG_PACKAGE_kmod-qcom-ppe=y
+CONFIG_PACKAGE_qca-ppe-qos=y
+CONFIG_PACKAGE_luci-app-qca-ppe-qos=y
+CONFIG_PACKAGE_luci-i18n-qca-ppe-qos-zh-cn=y
+
+# 转发路径：nftables flowtable 软件 offload（与 PPE 叠加使用）
+CONFIG_PACKAGE_kmod-nft-offload=y
+
+# 主题：luci-theme-vantage v1.3.0（源码装于 package/luci-theme-vantage）
+CONFIG_PACKAGE_luci-theme-vantage=y
+# 保留 bootstrap 作为回退主题（vantage 安装失败时不至于无主题可用）
+CONFIG_PACKAGE_luci-theme-bootstrap=y
+
+# MLO 一键开关：luci-app-mlo（源码装于 package/luci-app-mlo）
+CONFIG_PACKAGE_luci-app-mlo=y
